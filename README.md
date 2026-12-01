@@ -37,6 +37,7 @@ Os números são da Pokédex: 1 Bulbasaur, 4 Charmander, 7 Squirtle, 25 Pikachu,
 | `--scale` | Reduz a arte já no arquivo (0.5 a 1). Padrão 1. Use 0.9 para ficar 10% menor que o original. |
 | `--filter` | Filtro da redução: `box` (padrão, encaixa cada pixel na paleta original), `nearest` ou `lanczos`. |
 | `--source` | Arte de origem: `pmd` (PMD Collab, quatro direções), `animated` (Black/White animado, padrão, 2 quadros), `static` (o mesmo parado), `emerald` (GBA), `diamond` (DS), `default`. |
+| `--evolve` | Moedinhas de cada degrau de evolução, separadas por vírgula (ex.: `125,150`). Baixa a cadeia da PokéAPI, gera as formas evoluídas e grava o mapa `evolve` no `pack.json`, que o Habblaud usa para evoluir o agente conforme a carteira de moedinhas. |
 | `--ms` | Duração de cada quadro da caminhada em ms (padrão 200). |
 | `--assign AGENTE=ID` | Fixa o personagem de um agente pelo nome, direto no `pack.json`. |
 | `--out` | Pasta do pacote (padrão `./skins`; no Habblaud é `client/public/skins`). |
@@ -53,6 +54,14 @@ Habblaud (24x34), sem reamostragem nenhuma.
 A licença é **CC BY-NC 4.0**: atribuição obrigatória (nomes em
 [credit_names.txt](https://github.com/PMDCollab/SpriteCollab/blob/master/credit_names.txt)) e uso não comercial.
 Os personagens seguem sendo marca da Nintendo, da Creatures e da Game Freak.
+
+### Evolução
+
+`--evolve 125,150` gera as formas evoluídas de cada espécie pedida e grava no `pack.json` quanto custa cada degrau
+(125 moedinhas para a primeira evolução, 150 para a segunda). O Habblaud aplica isso com o saldo da carteira da vida
+social de cada agente, e a troca acontece na hora. Espécie com mais de uma evolução (Eevee, Ralts) tem uma lista de
+destinos, e a semente do agente escolhe qual. As formas evoluídas entram com `hidden: true`, então o seletor da
+interface mostra só as bases.
 
 ### O que sai na pasta
 

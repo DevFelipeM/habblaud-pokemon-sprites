@@ -3,12 +3,13 @@
 
 Uso:
     python3 pokemon-sprites.py 4
-    python3 pokemon-sprites.py 1 4 7 25 133 --only --source pmd
+    python3 pokemon-sprites.py 1 4 7 25 133 --only --source pmd --evolve 125,150
     python3 pokemon-sprites.py 1 4 7 --source static
     python3 pokemon-sprites.py 1 4 7 --out ~/habblaud/client/public/skins
 
 Para cada número da Pokédex gera <saída>/pokemon-<id>.png com as linhas de direção (duas na arte do jogo, quatro no
 PMD) e os quadros do ciclo de caminhada lado a lado, e registra o personagem em <saída>/pack.json (padrão: ./skins).
+Com --evolve, baixa também a cadeia de evolução e grava no pack.json quanto custa cada degrau em moedinhas.
 
 `--source` escolhe a arte: "animated" (Black/White animado, 2 quadros por direção, o padrão), "static" (o mesmo
 Black/White parado, um quadro), "emerald" (GBA) e "diamond" (DS). Arte estática é desenhada nativamente menor e vem
@@ -36,11 +37,13 @@ SPRITE_SETS = {
 }
 # PMD Collab (arte da comunidade, CC BY-NC 4.0): folha com 8 linhas de direção por animação, quadro próprio por espécie.
 PMD = "https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/sprite"
-# Linhas da folha do Mystery Dungeon: 0 frente, 2 esquerda, 4 costas, 6 direita (as ímpares são as diagonais).
-PMD_ROWS = {"down": 0, "left": 2, "up": 4, "right": 6}
+# Linhas da folha do Mystery Dungeon: 0 frente, 2 direita, 4 costas, 6 esquerda (as ímpares são as diagonais).
+# A 2 e a 6 são fáceis de trocar: conferido no Totodile e no Froakie, o focinho da linha 2 aponta para a direita.
+PMD_ROWS = {"down": 0, "left": 6, "up": 4, "right": 2}
 # Uma unidade de duração do PMD é um quadro de 60 Hz.
 PMD_TICK_MS = 1000 / 60
 API = "https://pokeapi.co/api/v2/pokemon"
+SPECIES_API = "https://pokeapi.co/api/v2/pokemon-species"
 ROOT = Path(__file__).resolve().parent
 # Definidos em main(): pasta do pacote (skins/) e cache dos downloads.
 SKINS = ROOT / "skins"
@@ -303,7 +306,56 @@ def build(pokemon_id: int, ms: int, scale: float = 1, filter_name: str = "box", 
     }
 
 
-def merge_pack(characters: list[dict], only: bool) -> None:
+def evolution_edges(pokemon_id: int) -> dict[int, list[int]]:
+    """De quem evolui para quem, a partir da cadeia da espécie (parent -> filhos), na PokéAPI."""
+    destino = CACHE / f"{pokemon_id}.chain.json"
+    if not destino.exists():
+        try:
+            especie = json.loads(subprocess.run(
+                ["curl", "-fsSL", "--max-time", "20", f"{SPECIES_API}/{pokemon_id}"],
+                check=True, capture_output=True, text=True).stdout)
+            url = especie["evolution_chain"]["url"]
+            destino.write_text(subprocess.run(["curl", "-fsSL", "--max-time", "20", url],
+                                              check=True, capture_output=True, text=True).stdout)
+        except (subprocess.CalledProcessError, KeyError, json.JSONDecodeError):
+            return {}
+    try:
+        raiz = json.loads(destino.read_text())["chain"]
+    except (json.JSONDecodeError, KeyError):
+        return {}
+    bordas: dict[int, list[int]] = {}
+
+    def caminhar(no):
+        pai = int(no["species"]["url"].rstrip("/").split("/")[-1])
+        filhos = [int(f["species"]["url"].rstrip("/").split("/")[-1]) for f in no["evolves_to"]]
+        if filhos:
+            bordas[pai] = filhos
+        for f in no["evolves_to"]:
+            caminhar(f)
+
+    caminhar(raiz)
+    return bordas
+
+
+def evolution_steps(pokemon_id: int, limites: list[int]) -> dict[int, list[int]]:
+    """Degraus a partir da espécie pedida: passo 1 = limite[0] moedinhas, passo 2 = limite[1], e assim por diante."""
+    bordas = evolution_edges(pokemon_id)
+    passos: dict[int, list[int]] = {}
+    fronteira = [pokemon_id]
+    for limite in limites:
+        proximos: list[int] = []
+        for pai in fronteira:
+            filhos = bordas.get(pai, [])
+            if filhos:
+                passos[pai] = filhos
+                proximos.extend(filhos)
+        if not proximos:
+            break
+        fronteira = proximos
+    return passos
+
+
+def merge_pack(characters: list[dict], only: bool, evolve: dict[str, dict] | None = None) -> None:
     pack_path = SKINS / "pack.json"
     pack = {"version": 1, "characters": [], "assign": {}, "poses": {}}
     if pack_path.exists():
@@ -311,6 +363,11 @@ def merge_pack(characters: list[dict], only: bool) -> None:
     ids = {c["id"] for c in characters}
     keep = [] if only else [c for c in pack["characters"] if c["id"] not in ids]
     pack["characters"] = keep + characters
+    mapa = dict(pack.get("evolve") or {})
+    for origem, destino in (evolve or {}).items():
+        mapa[origem] = destino
+    if mapa:
+        pack["evolve"] = mapa
     pack_path.write_text(json.dumps(pack, indent=2, ensure_ascii=False) + "\n")
 
 
@@ -329,6 +386,9 @@ def main() -> int:
                     help="pasta do pacote (padrão: ./skins; no Habblaud é client/public/skins)")
     ap.add_argument("--cache", default=str(ROOT / ".cache"),
                     help="pasta do cache dos downloads (padrão: ./.cache)")
+    ap.add_argument("--evolve", default="",
+                    help="moedinhas de cada degrau de evolução, separadas por vírgula (ex.: 125,150); "
+                         "gera as formas evoluídas e grava o mapa \"evolve\" no pack.json")
     ap.add_argument("--assign", action="append", default=[], metavar="AGENTE=ID",
                     help="liga o personagem a um agente do escritório (repetível)")
     ap.add_argument("--only", action="store_true",
@@ -339,7 +399,28 @@ def main() -> int:
     CACHE = Path(args.cache).expanduser()
 
     characters = [build(pid, args.ms, args.scale, args.filter, args.source) for pid in args.ids]
-    merge_pack(characters, args.only)
+
+    evolve: dict[str, dict] = {}
+    if args.evolve.strip():
+        limites = [int(x) for x in args.evolve.split(",") if x.strip()]
+        ja_tem = {c["id"] for c in characters}
+        for pid in args.ids:
+            for passo, (pai, filhos) in enumerate(evolution_steps(pid, limites).items()):
+                evolve[f"pokemon-{pai}"] = {"coins": limites[passo] if passo < len(limites) else limites[-1],
+                                            "to": [f"pokemon-{f}" for f in filhos]}
+                for filho in filhos:
+                    nome = f"pokemon-{filho}"
+                    if nome in ja_tem:
+                        continue
+                    try:
+                        evoluido = build(filho, args.ms, args.scale, args.filter, args.source)
+                    except (SystemExit, subprocess.CalledProcessError, FileNotFoundError) as erro:
+                        print(f"aviso: sem sprite para a evolução {filho} ({erro})", file=sys.stderr)
+                        continue
+                    evoluido["hidden"] = True
+                    characters.append(evoluido)
+                    ja_tem.add(nome)
+    merge_pack(characters, args.only, evolve)
     for c in characters:
         print(f"{c['id']} ({c['label']}): {c['file']} ({c['frameW']}x{c['frameH']}, {c['anims']['walk']['frames']} quadros)")
 
