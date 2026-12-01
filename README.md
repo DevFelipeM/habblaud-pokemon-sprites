@@ -36,11 +36,23 @@ Os números são da Pokédex: 1 Bulbasaur, 4 Charmander, 7 Squirtle, 25 Pikachu,
 | `--only` | Descarta os personagens que já estavam no `pack.json` (todo agente vira Pokémon). Sem ele, os novos entram somados aos antigos. |
 | `--scale` | Reduz a arte já no arquivo (0.5 a 1). Padrão 1. Use 0.9 para ficar 10% menor que o original. |
 | `--filter` | Filtro da redução: `box` (padrão, encaixa cada pixel na paleta original), `nearest` ou `lanczos`. |
-| `--source` | Arte de origem: `animated` (Black/White animado, padrão, 2 quadros), `static` (o mesmo parado), `emerald` (GBA), `diamond` (DS), `default`. |
+| `--source` | Arte de origem: `pmd` (PMD Collab, quatro direções), `animated` (Black/White animado, padrão, 2 quadros), `static` (o mesmo parado), `emerald` (GBA), `diamond` (DS), `default`. |
 | `--ms` | Duração de cada quadro da caminhada em ms (padrão 200). |
 | `--assign AGENTE=ID` | Fixa o personagem de um agente pelo nome, direto no `pack.json`. |
 | `--out` | Pasta do pacote (padrão `./skins`; no Habblaud é `client/public/skins`). |
 | `--cache` | Pasta do cache dos downloads (padrão `./.cache`). |
+
+### PMD Collab: quatro direções, escala inteira
+
+`--source pmd` usa o [PMD Sprite Collab](https://github.com/PMDCollab/SpriteCollab), arte da comunidade no estilo
+Mystery Dungeon que cobre até a nona geração. O script baixa `Walk-Anim.png` e `AnimData.xml` de cada espécie (o
+repositório deles tem 2 GB, não precisa clonar) e monta a folha com as linhas frente, esquerda, costas e direita,
+3 a 8 quadros por direção, no tamanho de quadro próprio de cada espécie e em escala 1 — que já dá o porte do boneco do
+Habblaud (24x34), sem reamostragem nenhuma.
+
+A licença é **CC BY-NC 4.0**: atribuição obrigatória (nomes em
+[credit_names.txt](https://github.com/PMDCollab/SpriteCollab/blob/master/credit_names.txt)) e uso não comercial.
+Os personagens seguem sendo marca da Nintendo, da Creatures e da Game Freak.
 
 ### O que sai na pasta
 
@@ -59,6 +71,7 @@ menores e entram sem redução nenhuma. O preço é o andar parado, porque elas 
 
 ## Créditos e uso
 
-As imagens são da Nintendo e da Game Freak, baixadas do repositório público da PokeAPI. Este projeto não distribui
+As imagens das fontes `animated`, `static`, `emerald` e `diamond` são da Nintendo e da Game Freak, baixadas do
+repositório público da PokeAPI. As da fonte `pmd` são arte de fã do PMD Sprite Collab, sob CC BY-NC 4.0. Este projeto não distribui
 arte de jogo: ele baixa na sua máquina e monta o pacote para uso local. Se você publicar um pacote pronto, está
 publicando obra de terceiros — o caminho seguro é publicar apenas o script, como aqui.

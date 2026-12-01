@@ -3,12 +3,12 @@
 
 Uso:
     python3 pokemon-sprites.py 4
-    python3 pokemon-sprites.py 1 4 7 25 133 --only --scale 0.9
+    python3 pokemon-sprites.py 1 4 7 25 133 --only --source pmd
     python3 pokemon-sprites.py 1 4 7 --source static
     python3 pokemon-sprites.py 1 4 7 --out ~/habblaud/client/public/skins
 
-Para cada número da Pokédex gera <saída>/pokemon-<id>.png com duas linhas (0 = de frente, 1 = de costas) e os quadros
-do ciclo de caminhada lado a lado, e registra o personagem em <saída>/pack.json (padrão: ./skins).
+Para cada número da Pokédex gera <saída>/pokemon-<id>.png com as linhas de direção (duas na arte do jogo, quatro no
+PMD) e os quadros do ciclo de caminhada lado a lado, e registra o personagem em <saída>/pack.json (padrão: ./skins).
 
 `--source` escolhe a arte: "animated" (Black/White animado, 2 quadros por direção, o padrão), "static" (o mesmo
 Black/White parado, um quadro), "emerald" (GBA) e "diamond" (DS). Arte estática é desenhada nativamente menor e vem
@@ -18,6 +18,7 @@ As imagens são da Nintendo/Game Freak: uso local, fora do git (client/public/sk
 """
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -31,7 +32,14 @@ SPRITE_SETS = {
     "emerald": (f"{SPRITES}/versions/generation-iii/emerald", False),
     "diamond": (f"{SPRITES}/versions/generation-iv/diamond-pearl", False),
     "default": (SPRITES, False),
+    "pmd": ("", False),
 }
+# PMD Collab (arte da comunidade, CC BY-NC 4.0): folha com 8 linhas de direção por animação, quadro próprio por espécie.
+PMD = "https://raw.githubusercontent.com/PMDCollab/SpriteCollab/master/sprite"
+# Linhas da folha do Mystery Dungeon: 0 frente, 2 esquerda, 4 costas, 6 direita (as ímpares são as diagonais).
+PMD_ROWS = {"down": 0, "left": 2, "up": 4, "right": 6}
+# Uma unidade de duração do PMD é um quadro de 60 Hz.
+PMD_TICK_MS = 1000 / 60
 API = "https://pokeapi.co/api/v2/pokemon"
 ROOT = Path(__file__).resolve().parent
 # Definidos em main(): pasta do pacote (skins/) e cache dos downloads.
@@ -164,7 +172,97 @@ def snap_to_palette(im: Image.Image, palette: set[tuple[int, int, int]], alpha_t
     return im
 
 
+def pmd_anim(pokemon_id: int, anim: str = "Walk") -> tuple[list[Image.Image], int, int, int]:
+    """Quadros (4 linhas de direção) da animação do PMD Collab, o tamanho do quadro e a duração de um quadro."""
+    dex = f"{pokemon_id:04d}"
+    xml = CACHE / f"pmd-{dex}-AnimData.xml"
+    download(f"{PMD}/{dex}/AnimData.xml", xml)
+    raw = xml.read_text(encoding="utf-8", errors="replace")
+    m = re.search(
+        rf"<Name>{anim}</Name>.*?<FrameWidth>(\d+)</FrameWidth>\s*<FrameHeight>(\d+)</FrameHeight>(.*?)</Anim>",
+        raw,
+        re.S,
+    )
+    if not m:
+        raise LookupError(f"PMD {dex}: animação {anim} fora do AnimData.xml")
+    fw, fh = int(m.group(1)), int(m.group(2))
+    duracoes = [int(d) for d in re.findall(r"<Duration>(\d+)</Duration>", m.group(3))]
+    passo = round(sum(duracoes) / len(duracoes) * PMD_TICK_MS) if duracoes else 150
+    return fw, fh, passo, dex
+
+
+def build_pmd(pokemon_id: int, ms: int | None, scale: float, filter_name: str) -> dict:
+    """Monta a folha do pacote a partir das quatro direções do PMD Collab (arte de fã, licença CC BY-NC)."""
+    dex = f"{pokemon_id:04d}"
+    for anim in ("Walk", "Idle"):
+        try:
+            fw, fh, passo, _ = pmd_anim(pokemon_id, anim)
+        except (LookupError, subprocess.CalledProcessError):
+            continue
+        png = CACHE / f"pmd-{dex}-{anim}.png"
+        if not download(f"{PMD}/{dex}/{anim}-Anim.png", png):
+            continue
+        folha = Image.open(png).convert("RGBA")
+        cols = max(1, folha.width // fw)
+        linhas: list[list[Image.Image]] = []
+        for linha in PMD_ROWS.values():
+            linha_frames = []
+            for col in range(cols):
+                cel = folha.crop((col * fw, linha * fh, (col + 1) * fw, (linha + 1) * fh))
+                if cel.getbbox():
+                    linha_frames.append(cel)
+            if not linha_frames:
+                break
+            linhas.append(linha_frames)
+        if len(linhas) != 4:
+            continue
+
+        uniao = linhas[0][0]
+        for linha_frames in linhas:
+            for im in linha_frames:
+                uniao = Image.alpha_composite(uniao, im)
+        caixa = uniao.getbbox()
+        if caixa:
+            linhas = [[im.crop(caixa) for im in linha_frames] for linha_frames in linhas]
+
+        frame_w = max(im.width for linha_frames in linhas for im in linha_frames)
+        frame_h = max(im.height for linha_frames in linhas for im in linha_frames)
+        if scale != 1:
+            paleta = {c[:3] for linha_frames in linhas for im in linha_frames for c in im.getdata() if c[3] > 128}
+            linhas = [shrink(linha_frames, paleta, scale, filter_name) for linha_frames in linhas]
+            frame_w = max(im.width for linha_frames in linhas for im in linha_frames)
+            frame_h = max(im.height for linha_frames in linhas for im in linha_frames)
+
+        sheet = Image.new("RGBA", (frame_w * cols, frame_h * 4), (0, 0, 0, 0))
+        for indice, linha_frames in enumerate(linhas):
+            for col, im in enumerate(linha_frames):
+                sheet.alpha_composite(
+                    im,
+                    (col * frame_w + (frame_w - im.width) // 2, indice * frame_h + (frame_h - im.height)),
+                )
+
+        name = f"pokemon-{pokemon_id}"
+        SKINS.mkdir(parents=True, exist_ok=True)
+        sheet.save(SKINS / f"{name}.png")
+        return {
+            "id": name,
+            "label": species_name(pokemon_id),
+            "file": f"{name}.png",
+            "frameW": frame_w,
+            "frameH": frame_h,
+            "anchor": [frame_w // 2, frame_h - 1],
+            "scale": 1,
+            "anims": {
+                "walk": {"frames": cols, "ms": ms or passo, "rows": {"down": 0, "left": 1, "up": 2, "right": 3}},
+                "stand": {"frames": 1, "ms": 600, "rows": {"down": 0, "left": 1, "up": 2, "right": 3}},
+            },
+        }
+    raise SystemExit(f"PMD sem Walk nem Idle para o {pokemon_id}")
+
+
 def build(pokemon_id: int, ms: int, scale: float = 1, filter_name: str = "box", source: str = "animated") -> dict:
+    if source == "pmd":
+        return build_pmd(pokemon_id, ms, scale, filter_name)
     front_raw, front_anim = frames_of(pokemon_id, back=False, source=source)
     back_raw, back_anim = frames_of(pokemon_id, back=True, source=source)
     # Sprite estático (sem animação no jogo) vira um quadro só: melhor um andar parado do que dois iguais se mexendo.
@@ -219,13 +317,14 @@ def merge_pack(characters: list[dict], only: bool) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("ids", nargs="+", type=int, help="números da Pokédex (ex.: 4 para Charmander)")
-    ap.add_argument("--ms", type=int, default=200, help="duração de cada quadro da caminhada")
+    ap.add_argument("--ms", type=int, default=0,
+                    help="duração de cada quadro da caminhada (padrão: a da arte de origem)")
     ap.add_argument("--scale", type=float, default=1,
                     help="reduz a arte já no arquivo (0.5 a 1; padrão 1, sem mexer)")
     ap.add_argument("--filter", default="box", choices=sorted(FILTERS),
                     help="filtro da redução (padrão: box, que encaixa na paleta original)")
     ap.add_argument("--source", default="animated", choices=sorted(SPRITE_SETS),
-                    help="arte de origem (padrão: animated; static vem 1:1, sem redução)")
+                    help="arte de origem (padrão: animated; static vem 1:1, sem redução; pmd = PMD Collab, 4 direções)")
     ap.add_argument("--out", default=str(ROOT / "skins"),
                     help="pasta do pacote (padrão: ./skins; no Habblaud é client/public/skins)")
     ap.add_argument("--cache", default=str(ROOT / ".cache"),
