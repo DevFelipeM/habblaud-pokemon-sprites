@@ -1,0 +1,6 @@
+# As imagens vêm do script (PokeAPI/sprites) e ficam só na sua máquina.
+skins/*.png
+skins/pack.json
+.cache/
+__pycache__/
+*.pyc

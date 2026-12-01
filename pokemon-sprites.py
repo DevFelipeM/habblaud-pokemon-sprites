@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Baixa sprites de Pokémon (PokeAPI/sprites) e monta as folhas do pacote local de skins.
+
+Uso:
+    python3 pokemon-sprites.py 4
+    python3 pokemon-sprites.py 1 4 7 25 133 --only --scale 0.9
+    python3 pokemon-sprites.py 1 4 7 --source static
+    python3 pokemon-sprites.py 1 4 7 --out ~/habblaud/client/public/skins
+
+Para cada número da Pokédex gera <saída>/pokemon-<id>.png com duas linhas (0 = de frente, 1 = de costas) e os quadros
+do ciclo de caminhada lado a lado, e registra o personagem em <saída>/pack.json (padrão: ./skins).
+
+`--source` escolhe a arte: "animated" (Black/White animado, 2 quadros por direção, o padrão), "static" (o mesmo
+Black/White parado, um quadro), "emerald" (GBA) e "diamond" (DS). Arte estática é desenhada nativamente menor e vem
+com pixel 1:1, sem redução e sem deformação; o preço é o andar parado.
+
+As imagens são da Nintendo/Game Freak: uso local, fora do git (client/public/skins/ está no .gitignore).
+"""
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from PIL import Image, ImageSequence
+
+SPRITES = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon"
+SPRITE_SETS = {
+    "animated": (f"{SPRITES}/versions/generation-v/black-white/animated", True),
+    "static": (f"{SPRITES}/versions/generation-v/black-white", False),
+    "emerald": (f"{SPRITES}/versions/generation-iii/emerald", False),
+    "diamond": (f"{SPRITES}/versions/generation-iv/diamond-pearl", False),
+    "default": (SPRITES, False),
+}
+API = "https://pokeapi.co/api/v2/pokemon"
+ROOT = Path(__file__).resolve().parent
+# Definidos em main(): pasta do pacote (skins/) e cache dos downloads.
+SKINS = ROOT / "skins"
+CACHE = ROOT / ".cache"
+
+
+def species_name(pokemon_id: int) -> str:
+    """Nome da espécie para o `label` do pack.json ("Charmander"); sem rede, fica o id."""
+    dest = CACHE / f"{pokemon_id}.name"
+    if not dest.exists():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            out = subprocess.run(["curl", "-fsSL", "--max-time", "15", f"{API}/{pokemon_id}"],
+                                 check=True, capture_output=True, text=True).stdout
+            name = json.loads(out)["name"]
+            dest.write_text(name)
+        except (subprocess.CalledProcessError, KeyError, json.JSONDecodeError):
+            return str(pokemon_id)
+    name = dest.read_text().strip()
+    return name[:1].upper() + name[1:] if name else str(pokemon_id)
+
+
+STATIC = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon"
+
+
+def download(url: str, dest: Path) -> bool:
+    if dest.exists() and dest.stat().st_size:
+        return True
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run(["curl", "-fsSL", "--max-time", "30", "-o", str(dest), url], capture_output=True)
+    if r.returncode != 0:
+        dest.unlink(missing_ok=True)
+        return False
+    return True
+
+
+def frames_of(pokemon_id: int, back: bool, source: str = "animated") -> tuple[list[Image.Image], bool]:
+    """Quadros de frente (ou de costas) e se eles são animados, na arte pedida.
+
+    Sem a arte pedida (o animado do Black/White só existe até o 649, e o GBA só até o 386, por exemplo), cai no sprite
+    padrão do Pokémon, que é um quadro só.
+    """
+    for name in (source, "default"):
+        base, animated = SPRITE_SETS[name]
+        suffix = "-back" if back else ""
+        ext = "gif" if animated else "png"
+        path = CACHE / f"{pokemon_id}{suffix}.{name}.{ext}"
+        if not download(f"{base}/{'back/' if back else ''}{pokemon_id}.{ext}", path):
+            continue
+        im = Image.open(path)
+        frames = [f.convert("RGBA") for f in ImageSequence.Iterator(im)] if animated else [im.convert("RGBA")]
+        return trim(frames), animated
+    raise SystemExit(f"sem sprite para o {pokemon_id} ({'costas' if back else 'frente'})")
+
+
+def trim(frames: list[Image.Image]) -> list[Image.Image]:
+    """Corta as bordas transparentes comuns a todos os quadros (sem perder o movimento entre eles).
+
+    Alguns sprites animados vêm num quadro maior que o bicho (o Froakie vem em 96x96): sem o corte, ele apareceria
+    pequeno e flutuando no meio da folha.
+    """
+    union = frames[0]
+    for f in frames[1:]:
+        union = Image.alpha_composite(union, f)
+    bbox = union.getbbox()
+    return [f.crop(bbox) for f in frames] if bbox else frames
+
+
+def body_diff(a: Image.Image, b: Image.Image) -> int:
+    """Diferença fora da cauda, para escolher dois quadros em que o corpo realmente muda de posição."""
+    w, h = a.size
+    cut = int(w * 0.6)
+    pa = a.crop((0, 0, cut, h)).tobytes()
+    pb = b.crop((0, 0, cut, h)).tobytes()
+    return sum(1 for x, y in zip(pa, pb) if x != y)
+
+
+def pick_walk(frames: list[Image.Image], count: int = 2) -> list[Image.Image]:
+    base = frames[0]
+    ranked = sorted(range(1, len(frames)), key=lambda i: body_diff(base, frames[i]), reverse=True)
+    chosen = [0]
+    for i in ranked:
+        if len(chosen) == count:
+            break
+        if body_diff(frames[chosen[-1]], frames[i]) > 0:
+            chosen.append(i)
+    while len(chosen) < count:
+        chosen.append(chosen[-1])
+    return [frames[i] for i in chosen]
+
+
+FILTERS = {"box": Image.BOX, "nearest": Image.NEAREST, "lanczos": Image.LANCZOS}
+
+
+def shrink(frames: list[Image.Image], palette: set[tuple[int, int, int]], factor: float, filter_name: str) -> list[Image.Image]:
+    """Reduz os quadros já no arquivo, sem depender de escala fracionária no navegador.
+
+    Pixel art só fecha certo em múltiplo inteiro; fora dele, o filtro "box" (média da área) seguido de um encaixe na
+    paleta original dá bordas regulares e cores puras, sem o serrilhado do vizinho-mais-próximo nem o borrão do
+    Lanczos.
+    """
+    out = []
+    for im in frames:
+        w = max(1, round(im.width * factor))
+        h = max(1, round(im.height * factor))
+        small = im.resize((w, h), FILTERS[filter_name])
+        if filter_name != "nearest":
+            small = snap_to_palette(small, palette)
+        out.append(small)
+    return out
+
+
+def snap_to_palette(im: Image.Image, palette: set[tuple[int, int, int]], alpha_thr: int = 128) -> Image.Image:
+    """Cada pixel do quadro reduzido volta a ser uma cor da arte original (e o alfa fica 0 ou 255)."""
+    px = im.load()
+    cores = list(palette)
+    for y in range(im.height):
+        for x in range(im.width):
+            r, g, b, a = px[x, y]
+            if a < alpha_thr:
+                px[x, y] = (0, 0, 0, 0)
+                continue
+            melhor, dist = None, None
+            for (pr, pg, pb) in cores:
+                d = (r - pr) ** 2 * 0.3 + (g - pg) ** 2 * 0.59 + (b - pb) ** 2 * 0.11
+                if dist is None or d < dist:
+                    dist, melhor = d, (pr, pg, pb, 255)
+            px[x, y] = melhor
+    return im
+
+
+def build(pokemon_id: int, ms: int, scale: float = 1, filter_name: str = "box", source: str = "animated") -> dict:
+    front_raw, front_anim = frames_of(pokemon_id, back=False, source=source)
+    back_raw, back_anim = frames_of(pokemon_id, back=True, source=source)
+    # Sprite estático (sem animação no jogo) vira um quadro só: melhor um andar parado do que dois iguais se mexendo.
+    front = pick_walk(front_raw) if front_anim else front_raw
+    back = pick_walk(back_raw) if back_anim else back_raw
+
+    if scale != 1:
+        palette = {c[:3] for im in front + back for c in im.getdata() if c[3] > 128}
+        front = shrink(front, palette, scale, filter_name)
+        back = shrink(back, palette, scale, filter_name)
+
+    frame_w = max(im.width for im in front + back)
+    frame_h = max(im.height for im in front + back)
+    cols = len(front)
+    sheet = Image.new("RGBA", (frame_w * cols, frame_h * 2), (0, 0, 0, 0))
+    for col, im in enumerate(front):
+        sheet.alpha_composite(im, (col * frame_w + (frame_w - im.width) // 2, frame_h - im.height))
+    for col, im in enumerate(back):
+        sheet.alpha_composite(im, (col * frame_w + (frame_w - im.width) // 2, 2 * frame_h - im.height))
+
+    name = f"pokemon-{pokemon_id}"
+    SKINS.mkdir(parents=True, exist_ok=True)
+    sheet.save(SKINS / f"{name}.png")
+
+    rows = {"down": 0, "left": 0, "up": 1}
+    return {
+        "id": name,
+        "label": species_name(pokemon_id),
+        "file": f"{name}.png",
+        "frameW": frame_w,
+        "frameH": frame_h,
+        "anchor": [frame_w // 2, frame_h - 1],
+        "scale": 1,
+        "anims": {
+            "walk": {"frames": cols, "ms": ms, "rows": rows},
+            "stand": {"frames": 1, "ms": 600, "rows": rows},
+        },
+    }
+
+
+def merge_pack(characters: list[dict], only: bool) -> None:
+    pack_path = SKINS / "pack.json"
+    pack = {"version": 1, "characters": [], "assign": {}, "poses": {}}
+    if pack_path.exists():
+        pack = json.loads(pack_path.read_text())
+    ids = {c["id"] for c in characters}
+    keep = [] if only else [c for c in pack["characters"] if c["id"] not in ids]
+    pack["characters"] = keep + characters
+    pack_path.write_text(json.dumps(pack, indent=2, ensure_ascii=False) + "\n")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("ids", nargs="+", type=int, help="números da Pokédex (ex.: 4 para Charmander)")
+    ap.add_argument("--ms", type=int, default=200, help="duração de cada quadro da caminhada")
+    ap.add_argument("--scale", type=float, default=1,
+                    help="reduz a arte já no arquivo (0.5 a 1; padrão 1, sem mexer)")
+    ap.add_argument("--filter", default="box", choices=sorted(FILTERS),
+                    help="filtro da redução (padrão: box, que encaixa na paleta original)")
+    ap.add_argument("--source", default="animated", choices=sorted(SPRITE_SETS),
+                    help="arte de origem (padrão: animated; static vem 1:1, sem redução)")
+    ap.add_argument("--out", default=str(ROOT / "skins"),
+                    help="pasta do pacote (padrão: ./skins; no Habblaud é client/public/skins)")
+    ap.add_argument("--cache", default=str(ROOT / ".cache"),
+                    help="pasta do cache dos downloads (padrão: ./.cache)")
+    ap.add_argument("--assign", action="append", default=[], metavar="AGENTE=ID",
+                    help="liga o personagem a um agente do escritório (repetível)")
+    ap.add_argument("--only", action="store_true",
+                    help="descarta os outros personagens do pacote (todo agente do escritório vira Pokémon)")
+    args = ap.parse_args()
+    global SKINS, CACHE
+    SKINS = Path(args.out).expanduser()
+    CACHE = Path(args.cache).expanduser()
+
+    characters = [build(pid, args.ms, args.scale, args.filter, args.source) for pid in args.ids]
+    merge_pack(characters, args.only)
+    for c in characters:
+        print(f"{c['id']} ({c['label']}): {c['file']} ({c['frameW']}x{c['frameH']}, {c['anims']['walk']['frames']} quadros)")
+
+    for pair in args.assign:
+        agent, _, cid = pair.partition("=")
+        pack_path = SKINS / "pack.json"
+        pack = json.loads(pack_path.read_text())
+        pack["assign"][agent] = cid
+        pack_path.write_text(json.dumps(pack, indent=2, ensure_ascii=False) + "\n")
+        print(f"assign: {agent} -> {cid}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
