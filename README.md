@@ -37,6 +37,8 @@ Os números são da Pokédex: 1 Bulbasaur, 4 Charmander, 7 Squirtle, 25 Pikachu,
 | `--scale` | Reduz a arte já no arquivo (0.5 a 1). Padrão 1. Use 0.9 para ficar 10% menor que o original. |
 | `--filter` | Filtro da redução: `box` (padrão, encaixa cada pixel na paleta original), `nearest` ou `lanczos`. |
 | `--source` | Arte de origem: `pmd` (PMD Collab, quatro direções), `animated` (Black/White animado, padrão, 2 quadros), `static` (o mesmo parado), `emerald` (GBA), `diamond` (DS), `default`. |
+| `--street` | Lista de ids que também andam na rua em frente ao prédio (`78,998,59,38.1,128,18,405`); entram ocultos no seletor do agente. |
+| `--mega` | Moedinhas do degrau final das espécies que têm Mega com sprite de overworld (ex.: `250`). |
 | `--evolve-pick` | Corta uma ramificação de evolução (`PAI=FILHO`, repetível): `--evolve-pick 281=475` deixa a Kirlia indo só para o Gallade. |
 | `--evolve` | Moedinhas de cada degrau de evolução, separadas por vírgula (ex.: `125,150`). Baixa a cadeia da PokéAPI, gera as formas evoluídas e grava o mapa `evolve` no `pack.json`, que o Habblaud usa para evoluir o agente conforme a carteira de moedinhas. |
 | `--ms` | Duração de cada quadro da caminhada em ms (padrão 200). |
@@ -55,6 +57,13 @@ Habblaud (24x34), sem reamostragem nenhuma.
 A licença é **CC BY-NC 4.0**: atribuição obrigatória (nomes em
 [credit_names.txt](https://github.com/PMDCollab/SpriteCollab/blob/master/credit_names.txt)) e uso não comercial.
 Os personagens seguem sendo marca da Nintendo, da Creatures e da Game Freak.
+
+### Formas e Mega
+
+O id aceita forma: `38.1` gera a Ninetales de Alola (os nomes vêm do `resources/pokemons.json` do SpriteViewer).
+`--mega 250` acrescenta, depois da forma final, o degrau da Mega **para as espécies que têm sprite de overworld**: hoje
+só Mega Charizard X e Mega Gallade. Mega Venusaur, Blastoise, Metagross, Salamence, Garchomp, Pidgeot e Charizard Y
+existem na configuração do Collab mas sem animação de caminhada — o script avisa e segue.
 
 ### Evolução
 
