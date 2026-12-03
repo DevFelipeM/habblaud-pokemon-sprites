@@ -61,10 +61,11 @@ Os personagens seguem sendo marca da Nintendo, da Creatures e da Game Freak.
 ### Formas e Mega
 
 O id aceita forma: `38.1` gera a Ninetales de Alola (os nomes vêm do `resources/pokemons.json` do SpriteViewer).
-`--mega 250` acrescenta, depois da forma final, o degrau da Mega **para as espécies que têm sprite de overworld**: hoje
-só Mega Charizard X e Mega Gallade. A pasta `0002` do Blaziken, que o SpriteViewer registra apenas como Shiny, é uma
-variação de cor do mesmo desenho — não conta como Mega. `MEGA_FORMS` fica como mapa de exceção para o caso de aparecer
-outra Mega sem nome na configuração, mas só entra o que muda a silhueta. Mega Venusaur, Blastoise, Metagross, Salamence, Garchomp, Pidgeot e Charizard Y
+`--mega 250` acrescenta, depois da forma final, o degrau da Mega **para as espécies que têm sprite de overworld**: as Megas vêm do
+[pokeemerald-expansion](https://github.com/rh-hideout/pokeemerald-expansion), que tem overworld de Mega para cada
+espécie: folha de 192x32 com seis quadros de 32x32 (dois de frente, dois de costas, dois de lado), que vira as linhas
+frente, costas e direita do pacote, com a esquerda espelhada. Se a expansão não tiver a Mega, o script cai no PMD
+Collab. Mega Venusaur, Blastoise, Metagross, Salamence, Garchomp, Pidgeot e Charizard Y
 existem na configuração do Collab mas sem animação de caminhada — o script avisa e segue.
 
 ### Evolução
