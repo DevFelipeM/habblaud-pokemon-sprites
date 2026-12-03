@@ -62,8 +62,9 @@ Os personagens seguem sendo marca da Nintendo, da Creatures e da Game Freak.
 
 O id aceita forma: `38.1` gera a Ninetales de Alola (os nomes vêm do `resources/pokemons.json` do SpriteViewer).
 `--mega 250` acrescenta, depois da forma final, o degrau da Mega **para as espécies que têm sprite de overworld**: hoje
-só Mega Charizard X, Mega Gallade e Mega Blaziken. A do Blaziken está na pasta `0002` da espécie, que o SpriteViewer
-registra apenas como Shiny; o script tem um mapa de exceções (`MEGA_FORMS`) conferido na arte para esses casos. Mega Venusaur, Blastoise, Metagross, Salamence, Garchomp, Pidgeot e Charizard Y
+só Mega Charizard X e Mega Gallade. A pasta `0002` do Blaziken, que o SpriteViewer registra apenas como Shiny, é uma
+variação de cor do mesmo desenho — não conta como Mega. `MEGA_FORMS` fica como mapa de exceção para o caso de aparecer
+outra Mega sem nome na configuração, mas só entra o que muda a silhueta. Mega Venusaur, Blastoise, Metagross, Salamence, Garchomp, Pidgeot e Charizard Y
 existem na configuração do Collab mas sem animação de caminhada — o script avisa e segue.
 
 ### Evolução
