@@ -64,7 +64,8 @@ O id aceita forma: `38.1` gera a Ninetales de Alola (os nomes vêm do `resources
 `--mega 250` acrescenta, depois da forma final, o degrau da Mega **para as espécies que têm sprite de overworld**: as Megas vêm do
 [pokeemerald-expansion](https://github.com/rh-hideout/pokeemerald-expansion), que tem overworld de Mega para cada
 espécie: folha de 192x32 com seis quadros de 32x32 (dois de frente, dois de costas, dois de lado), que vira as linhas
-frente, costas e direita do pacote, com a esquerda espelhada. Se a expansão não tiver a Mega, o script cai no PMD
+frente, costas e esquerda do pacote (o Habblaud espelha a esquerda para andar à direita) — a ordem é a do
+`dev_scripts/followers/extract_sprites.py` do próprio repositório deles. Se a expansão não tiver a Mega, o script cai no PMD
 Collab. Mega Venusaur, Blastoise, Metagross, Salamence, Garchomp, Pidgeot e Charizard Y
 existem na configuração do Collab mas sem animação de caminhada — o script avisa e segue.
 
